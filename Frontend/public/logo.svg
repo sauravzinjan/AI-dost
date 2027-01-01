@@ -1,0 +1,10 @@
+<svg xmlns="http://w3.org" viewBox="0 0 100 100">
+  <defs>
+    <radialGradient id="orbGrad" cx="35%" cy="30%" r="65%">
+      <stop offset="0%" stop-color="#67e8f9"/>
+      <stop offset="45%" stop-color="#7e22ce"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </radialGradient>
+  </defs>
+  <circle cx="50" cy="50" r="46" fill="url(#orbGrad)" stroke="#a855f7" stroke-width="4"/>
+</svg>

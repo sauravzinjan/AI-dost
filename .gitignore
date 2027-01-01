@@ -1,0 +1,15 @@
+# Secret API keys aur environment files ko chhupane ke liye
+.env
+.env.local
+Backend/.env
+Frontend/.env
+
+# Heavy library folders ko upload hone se rokne ke liye
+node_modules/
+Frontend/node_modules/
+Backend/node_modules/
+
+# Build aur log files ko rokne ke liye
+dist/
+Frontend/dist/
+*.log
