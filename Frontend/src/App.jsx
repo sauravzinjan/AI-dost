@@ -4,7 +4,6 @@ import axios from 'axios';
 import './App.css';
 
 function App() {
-  const [isCallActive, setIsCallActive] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -12,14 +11,9 @@ function App() {
   const [typedMessage, setTypedMessage] = useState('');
 
   const [headingText, setHeadingText] = useState('How Can I Help You Today?');
-  const [statusText, setStatusText] = useState('Ek baar Mic dabakar live baat shuru karein...');
+  const [statusText, setStatusText] = useState('Mic dabakar apni baat bolein...');
 
-  // References
   const recognitionRef = useRef(null);
-  const isCallActiveRef = useRef(false);
-  const isMutedRef = useRef(false); // Jab AI bolega ya sochega tab mic mute rahega
-  const silenceTimerRef = useRef(null); // 1.2 second chup rehne par message bhejne ka timer
-  const finalTranscriptRef = useRef(''); // User ke bole hue shabdon ko jodne ke liye
   const chatHistoryRef = useRef([]);
 
   const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
@@ -53,102 +47,9 @@ function App() {
     link.href = canvas.toDataURL('image/png');
   }, []);
 
-  // 1. Continuous Mic Shuru Karne Wala Function (Mobile ke liye best)
-  const startContinuousMic = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert('Aapka browser voice support nahi karta. Kripya Google Chrome use karein.');
-      return;
-    }
-
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'hi-IN';
-    recognition.continuous = true;     // Mobile par mic baar-baar band nahi hoga!
-    recognition.interimResults = true; // Bolte samay turant text dikhayega
-
-    recognition.onstart = () => {
-      if (!isMutedRef.current) {
-        setIsListening(true);
-        setHeadingText('Main Sun Raha Hoon...');
-        setStatusText('Boliye dost, main sun raha hoon...');
-      }
-    };
-
-    recognition.onresult = (event) => {
-      // Agar AI abhi bol raha hai ya soch raha hai, toh uski aawaz ko ignore karein
-      if (isMutedRef.current) return;
-
-      let interimText = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finalTranscriptRef.current += transcript + ' ';
-        } else {
-          interimText += transcript;
-        }
-      }
-
-      // Screen par user jo bol raha hai use live dikhayein
-      const currentFullText = (finalTranscriptRef.current + interimText).trim();
-      if (currentFullText) {
-        setStatusText(`"${currentFullText}"`);
-        setIsListening(true);
-
-        // Purana timer hatakar naya 1.3 second ka timer lagayein
-        clearTimeout(silenceTimerRef.current);
-        silenceTimerRef.current = setTimeout(() => {
-          if (currentFullText.length > 0 && !isMutedRef.current) {
-            finalTranscriptRef.current = '';
-            isMutedRef.current = true; // Ab AI sochne ja raha hai, mic ko mute karein
-            setIsListening(false);
-            sendToBackend(currentFullText);
-          }
-        }, 1300);
-      }
-    };
-
-    recognition.onerror = (event) => {
-      console.log('Mic event:', event.error);
-    };
-
-    // Agar mobile OS kisi wajah se mic band kare aur call abhi bhi active ho
-    recognition.onend = () => {
-      setIsListening(false);
-      if (isCallActiveRef.current) {
-        setTimeout(() => {
-          try {
-            recognition.start();
-          } catch (e) {}
-        }, 400);
-      }
-    };
-
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-    } catch (e) {}
-  };
-
-  // 2. AI ke jawab ko bol kar sunane wala function
+  // 1. AI ke jawab ko bol kar sunane wala function
   const speakReply = (replyText) => {
     window.speechSynthesis.cancel();
-    isMutedRef.current = true; // Bolte samay mic mute rahega
-
-    let hasFinished = false;
-    const finishSpeaking = () => {
-      if (hasFinished) return;
-      hasFinished = true;
-      setIsSpeaking(false);
-      finalTranscriptRef.current = '';
-      isMutedRef.current = false; // Bolna khatam, ab mic wapas sunne ke liye unmute!
-
-      if (isCallActiveRef.current) {
-        setIsListening(true);
-        setHeadingText('Main Sun Raha Hoon...');
-      } else {
-        setHeadingText('How Can I Help You Today?');
-      }
-    };
 
     setTimeout(() => {
       const speech = new SpeechSynthesisUtterance(replyText);
@@ -156,35 +57,30 @@ function App() {
       speech.rate = 1.05;
       speech.pitch = 1.0;
 
-      const estimatedTime = Math.max(3500, replyText.length * 85);
-      const fallbackTimer = setTimeout(() => {
-        finishSpeaking();
-      }, estimatedTime);
-
       speech.onstart = () => {
         setIsSpeaking(true);
         setHeadingText('Dost Bol Raha Hai...');
       };
 
       speech.onend = () => {
-        clearTimeout(fallbackTimer);
-        finishSpeaking();
+        setIsSpeaking(false);
+        setHeadingText('How Can I Help You Today?');
       };
 
       speech.onerror = () => {
-        clearTimeout(fallbackTimer);
-        finishSpeaking();
+        setIsSpeaking(false);
+        setHeadingText('How Can I Help You Today?');
       };
 
       window.speechSynthesis.speak(speech);
     }, 100);
   };
 
-  // 3. Message ko Backend ke paas bhejne wala function
+  // 2. Message ko Backend (Render Server) ke paas bhejne wala function
   const sendToBackend = async (userMessageText) => {
     try {
       setHeadingText('Soch Raha Hoon...');
-      setStatusText(`"${userMessageText}"`);
+      setStatusText(`Aapne kaha: "${userMessageText}"`);
 
       const response = await axios.post(`${BACKEND_URL}/api/chat`, {
         userMessage: userMessageText,
@@ -193,6 +89,7 @@ function App() {
 
       const aiReply = response.data.reply;
 
+      // Purani memory mein save karein
       chatHistoryRef.current = [
         ...chatHistoryRef.current,
         { role: 'user', parts: [{ text: userMessageText }] },
@@ -204,43 +101,83 @@ function App() {
 
     } catch (error) {
       console.error('Backend Error:', error);
-      setHeadingText('Thoda Rukein...');
-      const serverError = error.response?.data?.error || 'Server wake up ho raha hai, 10 sec baad bolein...';
+      setHeadingText('Connection Error');
+      const serverError =
+        error.response?.data?.error ||
+        'Render server sleep mode se jag raha hai, 20 second baad phir se bolein.';
       setStatusText(serverError);
-
-      setTimeout(() => {
-        finalTranscriptRef.current = '';
-        isMutedRef.current = false;
-        if (isCallActiveRef.current) {
-          setIsListening(true);
-          setHeadingText('Main Sun Raha Hoon...');
-        }
-      }, 3000);
     }
   };
-
-  // 4. Mic button dabane par Live Call shuru ya band karne wala function
-  const handleMicToggle = () => {
+  // 3. Mic button dabane par ek baar saaf aawaz sunne wala function (No Tidu-Tidu Beep!)
+  const handleMicClick = () => {
     setShowTextInput(false);
-    if (!isCallActive) {
-      // Mobile browser ke speaker ko user click par unlock karna
-      const unlockSpeech = new SpeechSynthesisUtterance('');
-      window.speechSynthesis.speak(unlockSpeech);
 
-      isCallActiveRef.current = true;
-      isMutedRef.current = false;
-      finalTranscriptRef.current = '';
-      setIsCallActive(true);
-      startContinuousMic();
-    } else {
-      stopEverything('Call band kar di gayi hai. Dobara baat karne ke liye Mic dabayein.');
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert('Aapka browser voice support nahi karta. Kripya Google Chrome use karein.');
+      return;
     }
+
+    // Agar pehle se sun raha hai toh band karein
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    // Mobile speaker ko touch par unlock karein aur purani aawaz rokein
+    window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+    const unlockSpeech = new SpeechSynthesisUtterance('');
+    window.speechSynthesis.speak(unlockSpeech);
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'hi-IN';
+    recognition.continuous = false;     // Ek vakya sun kar apne aap rukega (No loop beep!)
+    recognition.interimResults = false;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      setHeadingText('Main Sun Raha Hoon...');
+      setStatusText('Boliye dost, kya baat karni hai?');
+    };
+
+    recognition.onresult = (event) => {
+      const spokenText = event.results[0][0].transcript;
+      setIsListening(false);
+      if (spokenText && spokenText.trim() !== '') {
+        sendToBackend(spokenText);
+      }
+    };
+
+    recognition.onerror = (event) => {
+      setIsListening(false);
+      setHeadingText('How Can I Help You Today?');
+      if (event.error === 'no-speech') {
+        setStatusText('Kuch sunai nahi diya, Mic dabakar phir bolein.');
+      } else if (event.error === 'not-allowed') {
+        setStatusText('Phone settings se Chrome ko Mic ki permission dein.');
+      } else {
+        setStatusText('Mic dabakar dobara koshish karein.');
+      }
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch (e) {}
   };
 
-  // 5. Type karke message bhejne wala function
+  // 4. Type karke message bhejne wala function
   const handleTypedSubmit = (e) => {
     e.preventDefault();
     if (!typedMessage.trim()) return;
+
+    window.speechSynthesis.cancel();
     const unlockSpeech = new SpeechSynthesisUtterance('');
     window.speechSynthesis.speak(unlockSpeech);
 
@@ -250,29 +187,19 @@ function App() {
     sendToBackend(msg);
   };
 
-  // 6. Sab kuch rokne wala helper function
-  const stopEverything = (message, clearMemory = false) => {
-    isCallActiveRef.current = false;
-    isMutedRef.current = true;
-    clearTimeout(silenceTimerRef.current);
-    finalTranscriptRef.current = '';
-    setIsCallActive(false);
-    setIsListening(false);
-    setIsSpeaking(false);
-
+  // 5. 'X' button dabane par sab kuch rokne aur memory saaf karne wala function
+  const handleStopClick = () => {
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch (e) {}
     }
     window.speechSynthesis.cancel();
-
-    if (clearMemory) {
-      chatHistoryRef.current = [];
-    }
-
+    setIsListening(false);
+    setIsSpeaking(false);
+    chatHistoryRef.current = [];
     setHeadingText('How Can I Help You Today?');
-    setStatusText(message);
+    setStatusText('Nayi baat shuru karne ke liye Mic dabayein.');
   };
 
   return (
@@ -282,8 +209,8 @@ function App() {
         {/* Upar ka Header */}
         <div className="header">
           <span className="badge">
-            {isCallActive && <span className="live-dot"></span>}
-            {isCallActive ? 'Live Voice Active' : 'AI Dost 1.0'}
+            {isListening && <span className="live-dot"></span>}
+            {isListening ? 'Listening...' : 'AI Dost 1.0'}
           </span>
         </div>
 
@@ -329,9 +256,9 @@ function App() {
           </button>
 
           <button
-            className={`mic-btn ${isCallActive ? 'active' : ''}`}
-            onClick={handleMicToggle}
-            title={isCallActive ? 'Call Band Karein' : 'Live Baat Shuru Karein'}
+            className={`mic-btn ${isListening ? 'active' : ''}`}
+            onClick={handleMicClick}
+            title="Baat Karein"
           >
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
               <rect x="9" y="2" width="6" height="11" rx="3" fill="white" />
@@ -350,8 +277,8 @@ function App() {
 
           <button
             className="side-btn"
-            onClick={() => stopEverything('Nayi baat shuru karne ke liye Mic dabayein.', true)}
-            title="Call Band Karein aur Memory Saaf Karein"
+            onClick={handleStopClick}
+            title="Band Karein aur Memory Saaf Karein"
           >
             ✕
           </button>
