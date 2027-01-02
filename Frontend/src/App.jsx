@@ -4,6 +4,7 @@ import axios from 'axios';
 import './App.css';
 
 function App() {
+  const [isCallActive, setIsCallActive] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -11,12 +12,16 @@ function App() {
   const [typedMessage, setTypedMessage] = useState('');
 
   const [headingText, setHeadingText] = useState('How Can I Help You Today?');
-  const [statusText, setStatusText] = useState('Mic dabakar apni baat bolein...');
+  const [statusText, setStatusText] = useState('Ek baar Mic dabakar lagatar baat shuru karein...');
 
+  // References
   const recognitionRef = useRef(null);
+  const isCallActiveRef = useRef(false);
   const chatHistoryRef = useRef([]);
 
-  const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+  // Render URL ke aakhir se '/' hatane ke liye
+  const rawUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+  const BACKEND_URL = rawUrl.replace(/\/$/, '');
 
   // Browser tab aur mobile icon ke liye Glowing Orb PNG logo banana
   useEffect(() => {
@@ -47,70 +52,9 @@ function App() {
     link.href = canvas.toDataURL('image/png');
   }, []);
 
-  // 1. AI ke jawab ko bol kar sunane wala function
-  const speakReply = (replyText) => {
-    window.speechSynthesis.cancel();
-
-    setTimeout(() => {
-      const speech = new SpeechSynthesisUtterance(replyText);
-      speech.lang = 'hi-IN';
-      speech.rate = 1.05;
-      speech.pitch = 1.0;
-
-      speech.onstart = () => {
-        setIsSpeaking(true);
-        setHeadingText('Dost Bol Raha Hai...');
-      };
-
-      speech.onend = () => {
-        setIsSpeaking(false);
-        setHeadingText('How Can I Help You Today?');
-      };
-
-      speech.onerror = () => {
-        setIsSpeaking(false);
-        setHeadingText('How Can I Help You Today?');
-      };
-
-      window.speechSynthesis.speak(speech);
-    }, 100);
-  };
-
-  // 2. Message ko Backend (Render Server) ke paas bhejne wala function
-  const sendToBackend = async (userMessageText) => {
-    try {
-      setHeadingText('Soch Raha Hoon...');
-      setStatusText(`Aapne kaha: "${userMessageText}"`);
-
-      const response = await axios.post(`${BACKEND_URL}/api/chat`, {
-        userMessage: userMessageText,
-        history: chatHistoryRef.current.slice(-10),
-      });
-
-      const aiReply = response.data.reply;
-
-      // Purani memory mein save karein
-      chatHistoryRef.current = [
-        ...chatHistoryRef.current,
-        { role: 'user', parts: [{ text: userMessageText }] },
-        { role: 'model', parts: [{ text: aiReply }] },
-      ];
-
-      setStatusText(aiReply);
-      speakReply(aiReply);
-
-    } catch (error) {
-      console.error('Backend Error:', error);
-      setHeadingText('Connection Error');
-      const serverError =
-        error.response?.data?.error ||
-        'Render server sleep mode se jag raha hai, 20 second baad phir se bolein.';
-      setStatusText(serverError);
-    }
-  };
-  // 3. Mic button dabane par ek baar saaf aawaz sunne wala function (No Tidu-Tidu Beep!)
-  const handleMicClick = () => {
-    setShowTextInput(false);
+  // 1. Mic ko shuru karne wala function (Sirf tab chalega jab user touch kare ya AI bol kar ruke)
+  const startListening = () => {
+    if (!isCallActiveRef.current) return;
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -118,30 +62,19 @@ function App() {
       return;
     }
 
-    // Agar pehle se sun raha hai toh band karein
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-      return;
-    }
-
-    // Mobile speaker ko touch par unlock karein aur purani aawaz rokein
-    window.speechSynthesis.cancel();
-    setIsSpeaking(false);
-    const unlockSpeech = new SpeechSynthesisUtterance('');
-    window.speechSynthesis.speak(unlockSpeech);
-
     const recognition = new SpeechRecognition();
     recognition.lang = 'hi-IN';
-    recognition.continuous = false;     // Ek vakya sun kar apne aap rukega (No loop beep!)
+    recognition.continuous = false;     // Ek baar mein ek sawal saaf sunega
     recognition.interimResults = false;
 
     recognition.onstart = () => {
       setIsListening(true);
+      setIsSpeaking(false);
       setHeadingText('Main Sun Raha Hoon...');
-      setStatusText('Boliye dost, kya baat karni hai?');
+      setStatusText('Boliye dost, main sun raha hoon...');
     };
 
+    // Jab user bol kar rukega -> seedha AI ko bhejega
     recognition.onresult = (event) => {
       const spokenText = event.results[0][0].transcript;
       setIsListening(false);
@@ -150,15 +83,14 @@ function App() {
       }
     };
 
+    // Agar user chup raha (no-speech), toh loop mein tidu-tidu nahi karega, aaram se ruk jayega
     recognition.onerror = (event) => {
       setIsListening(false);
-      setHeadingText('How Can I Help You Today?');
       if (event.error === 'no-speech') {
-        setStatusText('Kuch sunai nahi diya, Mic dabakar phir bolein.');
-      } else if (event.error === 'not-allowed') {
-        setStatusText('Phone settings se Chrome ko Mic ki permission dein.');
-      } else {
-        setStatusText('Mic dabakar dobara koshish karein.');
+        isCallActiveRef.current = false;
+        setIsCallActive(false);
+        setHeadingText('How Can I Help You Today?');
+        setStatusText('Aap chup rahe, dobara baat karne ke liye Mic dabayein.');
       }
     };
 
@@ -172,7 +104,108 @@ function App() {
     } catch (e) {}
   };
 
-  // 4. Type karke message bhejne wala function
+  // 2. AI ke jawab ko bol kar sunane wala function (Bolne ke baad apne aap mic phir se chalu karega!)
+  const speakReply = (replyText) => {
+    window.speechSynthesis.cancel();
+
+    let hasNextStarted = false;
+    const triggerNextListen = () => {
+      if (hasNextStarted) return;
+      hasNextStarted = true;
+      setIsSpeaking(false);
+
+      // Agar call active hai, toh AI ka jawab khatam hote hi apne aap mic phir se sunna shuru karega!
+      if (isCallActiveRef.current) {
+        setTimeout(() => {
+          startListening();
+        }, 300);
+      } else {
+        setHeadingText('How Can I Help You Today?');
+      }
+    };
+
+    setTimeout(() => {
+      const speech = new SpeechSynthesisUtterance(replyText);
+      speech.lang = 'hi-IN';
+      speech.rate = 1.05;
+      speech.pitch = 1.0;
+
+      // Backup timer: agar browser ka onend miss ho jaye toh bhi agla mic chalu ho jayega
+      const estimatedTime = Math.max(3000, replyText.length * 80);
+      const fallbackTimer = setTimeout(() => {
+        triggerNextListen();
+      }, estimatedTime);
+
+      speech.onstart = () => {
+        setIsSpeaking(true);
+        setHeadingText('Dost Bol Raha Hai...');
+      };
+
+      speech.onend = () => {
+        clearTimeout(fallbackTimer);
+        triggerNextListen();
+      };
+
+      speech.onerror = () => {
+        clearTimeout(fallbackTimer);
+        triggerNextListen();
+      };
+
+      window.speechSynthesis.speak(speech);
+    }, 100);
+  };
+  // 3. Message ko Backend (Render Server) ke paas bhejne wala function
+  const sendToBackend = async (userMessageText) => {
+    try {
+      setHeadingText('Soch Raha Hoon...');
+      setStatusText(`Aapne kaha: "${userMessageText}"`);
+
+      const response = await axios.post(`${BACKEND_URL}/api/chat`, {
+        userMessage: userMessageText,
+        history: chatHistoryRef.current.slice(-10),
+      });
+
+      const aiReply = response.data.reply;
+
+      chatHistoryRef.current = [
+        ...chatHistoryRef.current,
+        { role: 'user', parts: [{ text: userMessageText }] },
+        { role: 'model', parts: [{ text: aiReply }] },
+      ];
+
+      setStatusText(aiReply);
+      speakReply(aiReply);
+
+    } catch (error) {
+      console.error('Backend Error:', error);
+      setHeadingText('Server Error');
+      const serverError =
+        error.response?.data?.error ||
+        'Render server sleep mode se jag raha hai, 20 second baad phir Mic dabayein.';
+      setStatusText(serverError);
+      isCallActiveRef.current = false;
+      setIsCallActive(false);
+    }
+  };
+
+  // 4. Mic button dabane par Lagatar Baatcheet (Hands-Free) shuru ya band karna
+  const handleMicToggle = () => {
+    setShowTextInput(false);
+
+    if (!isCallActive) {
+      // Mobile speaker ko user touch par unlock karna
+      const unlockSpeech = new SpeechSynthesisUtterance('');
+      window.speechSynthesis.speak(unlockSpeech);
+
+      isCallActiveRef.current = true;
+      setIsCallActive(true);
+      startListening();
+    } else {
+      stopEverything('Baat rok di gayi hai. Dobara shuru karne ke liye Mic dabayein.');
+    }
+  };
+
+  // 5. Type karke message bhejne wala function
   const handleTypedSubmit = (e) => {
     e.preventDefault();
     if (!typedMessage.trim()) return;
@@ -187,30 +220,37 @@ function App() {
     sendToBackend(msg);
   };
 
-  // 5. 'X' button dabane par sab kuch rokne aur memory saaf karne wala function
-  const handleStopClick = () => {
+  // 6. 'X' button dabane par sab kuch rokne aur memory saaf karne wala function
+  const stopEverything = (message, clearMemory = false) => {
+    isCallActiveRef.current = false;
+    setIsCallActive(false);
+    setIsListening(false);
+    setIsSpeaking(false);
+
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch (e) {}
     }
     window.speechSynthesis.cancel();
-    setIsListening(false);
-    setIsSpeaking(false);
-    chatHistoryRef.current = [];
+
+    if (clearMemory) {
+      chatHistoryRef.current = [];
+    }
+
     setHeadingText('How Can I Help You Today?');
-    setStatusText('Nayi baat shuru karne ke liye Mic dabayein.');
+    setStatusText(message);
   };
 
   return (
     <div className="page-wrapper">
       <div className="app-container">
         
-        {/* Upar ka Header */}
+        {/* Upar ka Header (Version 3.0 - Hands-Free + No Beep) */}
         <div className="header">
           <span className="badge">
-            {isListening && <span className="live-dot"></span>}
-            {isListening ? 'Listening...' : 'AI Dost 1.0'}
+            {isCallActive && <span className="live-dot"></span>}
+            {isCallActive ? 'Hands-Free Live' : 'AI Dost 3.0'}
           </span>
         </div>
 
@@ -256,9 +296,9 @@ function App() {
           </button>
 
           <button
-            className={`mic-btn ${isListening ? 'active' : ''}`}
-            onClick={handleMicClick}
-            title="Baat Karein"
+            className={`mic-btn ${isCallActive ? 'active' : ''}`}
+            onClick={handleMicToggle}
+            title={isCallActive ? 'Call Band Karein' : 'Lagatar Baat Shuru Karein'}
           >
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
               <rect x="9" y="2" width="6" height="11" rx="3" fill="white" />
@@ -277,7 +317,7 @@ function App() {
 
           <button
             className="side-btn"
-            onClick={handleStopClick}
+            onClick={() => stopEverything('Nayi baat shuru karne ke liye Mic dabayein.', true)}
             title="Band Karein aur Memory Saaf Karein"
           >
             ✕
