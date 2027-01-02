@@ -8,21 +8,20 @@ function App() {
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
-  // Text mode box kholne ya band karne ke liye state
   const [showTextInput, setShowTextInput] = useState(false);
   const [typedMessage, setTypedMessage] = useState('');
 
   const [headingText, setHeadingText] = useState('How Can I Help You Today?');
   const [statusText, setStatusText] = useState('Ek baar Mic dabakar live baat shuru karein...');
 
-  // References (Mobile aur Laptop dono par exact sync ke liye)
+  // References
   const recognitionRef = useRef(null);
   const isCallActiveRef = useRef(false);
-  const isProcessingRef = useRef(false);
-  const gotResultRef = useRef(false); // Mobile Chrome bug fix
+  const isMutedRef = useRef(false); // Jab AI bolega ya sochega tab mic mute rahega
+  const silenceTimerRef = useRef(null); // 1.2 second chup rehne par message bhejne ka timer
+  const finalTranscriptRef = useRef(''); // User ke bole hue shabdon ko jodne ke liye
   const chatHistoryRef = useRef([]);
 
-  // Live Backend URL
   const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 
   // Browser tab aur mobile icon ke liye Glowing Orb PNG logo banana
@@ -54,54 +53,74 @@ function App() {
     link.href = canvas.toDataURL('image/png');
   }, []);
 
-  // 1. Mic ko shuru karne wala function (Mobile Chrome ke liye optimized)
-  const startListening = () => {
-    if (!isCallActiveRef.current || isProcessingRef.current) return;
-
+  // 1. Continuous Mic Shuru Karne Wala Function (Mobile ke liye best)
+  const startContinuousMic = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       alert('Aapka browser voice support nahi karta. Kripya Google Chrome use karein.');
       return;
     }
 
-    gotResultRef.current = false;
-
     const recognition = new SpeechRecognition();
     recognition.lang = 'hi-IN';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    recognition.continuous = true;     // Mobile par mic baar-baar band nahi hoga!
+    recognition.interimResults = true; // Bolte samay turant text dikhayega
 
     recognition.onstart = () => {
-      setIsListening(true);
-      setIsSpeaking(false);
-      setHeadingText('Main Sun Raha Hoon...');
-      setStatusText('Boliye dost, main sun raha hoon...');
+      if (!isMutedRef.current) {
+        setIsListening(true);
+        setHeadingText('Main Sun Raha Hoon...');
+        setStatusText('Boliye dost, main sun raha hoon...');
+      }
     };
 
-    // Jab mobile ya laptop mic user ki baat pakad le
     recognition.onresult = (event) => {
-      const spokenText = event.results[0][0].transcript;
-      if (spokenText && spokenText.trim() !== '') {
-        gotResultRef.current = true;
-        isProcessingRef.current = true;
-        setIsListening(false);
-        sendToBackend(spokenText);
+      // Agar AI abhi bol raha hai ya soch raha hai, toh uski aawaz ko ignore karein
+      if (isMutedRef.current) return;
+
+      let interimText = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscriptRef.current += transcript + ' ';
+        } else {
+          interimText += transcript;
+        }
+      }
+
+      // Screen par user jo bol raha hai use live dikhayein
+      const currentFullText = (finalTranscriptRef.current + interimText).trim();
+      if (currentFullText) {
+        setStatusText(`"${currentFullText}"`);
+        setIsListening(true);
+
+        // Purana timer hatakar naya 1.3 second ka timer lagayein
+        clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = setTimeout(() => {
+          if (currentFullText.length > 0 && !isMutedRef.current) {
+            finalTranscriptRef.current = '';
+            isMutedRef.current = true; // Ab AI sochne ja raha hai, mic ko mute karein
+            setIsListening(false);
+            sendToBackend(currentFullText);
+          }
+        }, 1300);
       }
     };
 
     recognition.onerror = (event) => {
-      console.log('Mic error:', event.error);
-      setIsListening(false);
+      console.log('Mic event:', event.error);
     };
 
-    // Mobile Chrome mein onend pehle chalta hai, isliye 500ms ruk kar check karenge
+    // Agar mobile OS kisi wajah se mic band kare aur call abhi bhi active ho
     recognition.onend = () => {
       setIsListening(false);
-      setTimeout(() => {
-        if (isCallActiveRef.current && !isProcessingRef.current && !gotResultRef.current) {
-          startListening();
-        }
-      }, 500);
+      if (isCallActiveRef.current) {
+        setTimeout(() => {
+          try {
+            recognition.start();
+          } catch (e) {}
+        }, 400);
+      }
     };
 
     recognitionRef.current = recognition;
@@ -113,17 +132,19 @@ function App() {
   // 2. AI ke jawab ko bol kar sunane wala function
   const speakReply = (replyText) => {
     window.speechSynthesis.cancel();
+    isMutedRef.current = true; // Bolte samay mic mute rahega
 
-    let hasRestarted = false;
-    const goToNextTurn = () => {
-      if (hasRestarted) return;
-      hasRestarted = true;
+    let hasFinished = false;
+    const finishSpeaking = () => {
+      if (hasFinished) return;
+      hasFinished = true;
       setIsSpeaking(false);
-      isProcessingRef.current = false;
-      gotResultRef.current = false;
+      finalTranscriptRef.current = '';
+      isMutedRef.current = false; // Bolna khatam, ab mic wapas sunne ke liye unmute!
 
       if (isCallActiveRef.current) {
-        startListening();
+        setIsListening(true);
+        setHeadingText('Main Sun Raha Hoon...');
       } else {
         setHeadingText('How Can I Help You Today?');
       }
@@ -137,7 +158,7 @@ function App() {
 
       const estimatedTime = Math.max(3500, replyText.length * 85);
       const fallbackTimer = setTimeout(() => {
-        goToNextTurn();
+        finishSpeaking();
       }, estimatedTime);
 
       speech.onstart = () => {
@@ -147,17 +168,18 @@ function App() {
 
       speech.onend = () => {
         clearTimeout(fallbackTimer);
-        goToNextTurn();
+        finishSpeaking();
       };
 
       speech.onerror = () => {
         clearTimeout(fallbackTimer);
-        goToNextTurn();
+        finishSpeaking();
       };
 
       window.speechSynthesis.speak(speech);
     }, 100);
   };
+
   // 3. Message ko Backend ke paas bhejne wala function
   const sendToBackend = async (userMessageText) => {
     try {
@@ -187,10 +209,11 @@ function App() {
       setStatusText(serverError);
 
       setTimeout(() => {
-        isProcessingRef.current = false;
-        gotResultRef.current = false;
+        finalTranscriptRef.current = '';
+        isMutedRef.current = false;
         if (isCallActiveRef.current) {
-          startListening();
+          setIsListening(true);
+          setHeadingText('Main Sun Raha Hoon...');
         }
       }, 3000);
     }
@@ -205,10 +228,10 @@ function App() {
       window.speechSynthesis.speak(unlockSpeech);
 
       isCallActiveRef.current = true;
-      isProcessingRef.current = false;
-      gotResultRef.current = false;
+      isMutedRef.current = false;
+      finalTranscriptRef.current = '';
       setIsCallActive(true);
-      startListening();
+      startContinuousMic();
     } else {
       stopEverything('Call band kar di gayi hai. Dobara baat karne ke liye Mic dabayein.');
     }
@@ -230,8 +253,9 @@ function App() {
   // 6. Sab kuch rokne wala helper function
   const stopEverything = (message, clearMemory = false) => {
     isCallActiveRef.current = false;
-    isProcessingRef.current = false;
-    gotResultRef.current = false;
+    isMutedRef.current = true;
+    clearTimeout(silenceTimerRef.current);
+    finalTranscriptRef.current = '';
     setIsCallActive(false);
     setIsListening(false);
     setIsSpeaking(false);
